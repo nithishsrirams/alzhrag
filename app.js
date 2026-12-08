@@ -184,7 +184,8 @@ function showHero() {
     <div class="kicker">${first ? `Welcome, ${esc(first)}` : "Welcome"}</div>
     <h1>What would you like to know about Alzheimer's research?</h1>
     <p>Answers are written only from passages in 2023 PubMed Central papers and facts from an Alzheimer's
-      knowledge graph. Every sentence is cited, so you can check it against the source.</p>
+      knowledge graph. Every sentence is cited, so you can check it against the source. After an answer,
+      ask for <em>a table</em>, <em>a summary</em> or <em>reading links</em> and the MCP tools build them from it.</p>
     <div class="examples" id="suggestions"></div>`;
   $("#thread").append(w);
   const box = $("#suggestions");
@@ -435,7 +436,113 @@ function moveTip(e) {
 }
 
 /* ===================================================================== asking */
-async function ask(question) {
+/* ===================================================================== MCP tools */
+const TOOL_LABELS = { create_table: "Table creator", summarize: "Summarizer", generate_links: "Link generator" };
+const TOOL_HINT = /\b(table|tabulate|tabular|spreadsheet|csv|summari[sz]e|summary|tl;?dr|recap|key (points|takeaways)|links?|urls?|read more|further reading|references|reading list)\b/i;
+
+function toTurn(rec) {
+  const r = rec.retrieval || {};
+  const nodes = r.graph?.nodes || [];
+  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  const concepts = (r.seeds || []).map((s) => ({ id: s.id, label: s.label, semtype: byId[s.id]?.semtype || null }));
+  nodes.filter((n) => !n.seed).sort((a, b) => b.weight - a.weight).slice(0, Math.max(0, 10 - concepts.length))
+    .forEach((n) => concepts.push({ id: n.id, label: n.label, semtype: n.semtype || null }));
+  return {
+    question: rec.question, answer: rec.answer,
+    sources: (r.sources || []).map((s) => ({ n: s.n, pmcid: s.pmcid, section: s.section, text: (s.text || "").slice(0, 1200) })),
+    triples: (r.triples || []).map((t) => ({ n: t.n, text: t.text })),
+    concepts,
+  };
+}
+function historyTurns() {
+  return (state.current?.messages || []).filter((m) => m.role === "bot" && m.answer && m.retrieval).map(toTurn).slice(-8);
+}
+
+const pmcHref = (pmcid) => pmcLink(pmcid);
+function csvCell(v) { v = String(v ?? ""); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
+function download(name, text, type) {
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function flashButton(b, text) { const old = b.textContent; b.textContent = text; setTimeout(() => (b.textContent = old), 1400); }
+
+function renderTool(view, d) {
+  view.body.querySelector(".tool-card")?.remove();
+  const res = d.result || {};
+  const card = el("div", "tool-card");
+  const head = el("div", "tool-head", `<span class="tool-tag">${esc(d.label || TOOL_LABELS[d.name] || d.name)}<small>MCP tool</small></span>`);
+  card.append(head);
+  if (!res.ok) {
+    card.append(el("p", "tool-empty", esc(res.error || "The tool returned nothing.")));
+  } else if (d.name === "create_table") {
+    const cols = res.columns || [];
+    const actions = el("div", "tool-actions");
+    const md = el("button", "", "Copy as Markdown"); md.type = "button";
+    md.onclick = async () => { try { await navigator.clipboard.writeText(res.markdown); flashButton(md, "Copied"); } catch { flashButton(md, "Copy failed"); } };
+    const csv = el("button", "", "Download CSV"); csv.type = "button";
+    csv.onclick = () => {
+      const lines = [[...cols, "Sources"].map(csvCell).join(",")].concat(res.rows.map((r) =>
+        [...r.cells, [...new Set(r.sources.map((x) => x.pmcid))].join("; ")].map(csvCell).join(",")));
+      download((res.title || "alzhrag-table").replace(/[^\w-]+/g, "_").slice(0, 60) + ".csv", lines.join("\n"), "text/csv");
+    };
+    actions.append(md, csv);
+    head.append(actions);
+    card.append(el("h3", "tool-title", esc(res.title || "")));
+    const rows = res.rows.map((r) => `<tr>${r.cells.map((c) => `<td>${esc(c)}</td>`).join("")}<td class="src">${
+      [...new Map(r.sources.map((x) => [x.pmcid, x])).values()].map((x) =>
+        `<a href="${pmcHref(x.pmcid)}" target="_blank" rel="noopener">${esc(x.pmcid)}</a>`).join("<br>") || "–"}</td></tr>`).join("");
+    card.append(el("div", "table-scroll", `<table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}<th>Source</th></tr></thead><tbody>${rows}</tbody></table>`));
+    if (res.note) card.append(el("p", "tool-note", esc(res.note)));
+  } else if (d.name === "summarize") {
+    const styleName = { brief: "brief", bullets: "key points", plain: "plain language", abstract: "mini-abstract" }[res.style] || res.style;
+    head.querySelector(".tool-tag small").textContent = `MCP tool · ${styleName}`;
+    const urls = Object.fromEntries((res.sources || []).map((x) => [x.n, x]));
+    let html = renderMarkdown((res.text || "").replace(/\s*\[K\d+(?:\s*,\s*K?\d+)*\]/g, ""), { nSources: 0, nTriples: 0 });
+    html = html.replace(/\[S(\d+)\]/g, (m, n) => urls[n] ? `<a class="cite" href="${urls[n].url}" target="_blank" rel="noopener" title="${esc(urls[n].pmcid)}">S${n}</a>` : "");
+    card.append(el("div", "tool-summary", html));
+    const copy = el("button", "", "Copy"); copy.type = "button";
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(res.text); flashButton(copy, "Copied"); } catch {} };
+    const a = el("div", "tool-actions"); a.append(copy); head.append(a);
+  } else if (d.name === "generate_links") {
+    let html = "";
+    if (res.articles?.length) {
+      html += `<h4>Articles behind this answer</h4><ul class="link-list">` + res.articles.map((x) =>
+        `<li><a href="${x.url}" target="_blank" rel="noopener">${esc(x.pmcid)} on PubMed Central</a>${x.cited ? ` <span class="source-cited">cited</span>` : ""}
+          <span class="muted"> · ${esc((x.sections || []).slice(0, 2).join("; "))}</span>
+          <a class="alt" href="${x.europepmc}" target="_blank" rel="noopener">Europe PMC</a></li>`).join("") + "</ul>";
+    }
+    if (res.concepts?.length) {
+      html += `<h4>Concepts</h4><ul class="link-list concepts">` + res.concepts.map((c) =>
+        `<li><span class="c-label">${esc(c.label)}</span>${c.links.map((l) => `<a class="pill" href="${l.url}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}</li>`).join("") + "</ul>";
+    }
+    if (res.searches?.length) {
+      html += `<h4>Search further</h4><ul class="link-list">` + res.searches.map((x) => `<li><a href="${x.url}" target="_blank" rel="noopener">${esc(x.label)}</a></li>`).join("") + "</ul>";
+    }
+    card.append(el("div", "tool-links", html));
+  }
+  const meta = [];
+  if (d.turns_used) meta.push(`built from ${d.turns_used} answer${d.turns_used === 1 ? "" : "s"}`);
+  if (d.tool_s != null) meta.push(`${(+d.tool_s).toFixed(1)}s`);
+  if (meta.length) card.append(el("div", "tool-meta", meta.join(" · ")));
+  view.answer.insertAdjacentElement("afterend", card);
+  scrollDown();
+}
+
+function addQuickActions(view, record) {
+  view.body.querySelector(".quick")?.remove();
+  if (!record.answer || record.done?.tool_only) return;
+  const q = el("div", "quick");
+  [["table", "Make a table", "Make a table from this answer"],
+   ["summary", "Summarize", "Summarize this answer in key points"],
+   ["links", "Reading links", "Give me reading links for this answer"]].forEach(([tool, label, text]) => {
+    const b = el("button", "", label); b.type = "button";
+    b.onclick = () => ask(text, { tool, turns: [toTurn(record)] });
+    q.append(b);
+  });
+  view.body.append(q);
+}
+
+async function ask(question, opts = {}) {
   question = question.trim();
   if (!question || state.busy) return;
   state.busy = true;
@@ -453,7 +560,8 @@ async function ask(question) {
   const mode = state.mode;
   const view = addBotMessage(mode);
   view.root.dataset.id = "m" + Date.now();
-  const record = { role: "bot", mode, question, retrieval: null, answer: "", done: null };
+  const record = { role: "bot", mode, question, retrieval: null, answer: "", done: null, tool: null };
+  const history = opts.turns || historyTurns();
   animateRetrieval(view);
 
   let raf = 0;
@@ -469,6 +577,18 @@ async function ask(question) {
     scrollDown();
   };
   const handlers = {
+    stage(d) {
+      if (d.stage !== "tool") return;
+      stopTimers(view);
+      if (!record.retrieval) { view.pipe.innerHTML = ""; view.steps = []; }
+      view.steps.forEach((s) => (s.className = "step done"));
+      const st = el("span", "step active", `<i></i>Running ${esc(TOOL_LABELS[d.tool] || d.tool)}`);
+      view.pipe.append(st); view.steps.push(st);
+    },
+    tool(d) {
+      record.tool = d;
+      renderTool(view, d);
+    },
     retrieval(d) {
       record.retrieval = d;
       stopTimers(view);
@@ -485,15 +605,18 @@ async function ask(question) {
       record.answer = d.answer || record.answer;
       setStep(view, view.steps.length);
       cancelAnimationFrame(raf);
-      paint(true);
+      if (d.tool_only) view.answer.innerHTML = ""; else paint(true);
       if (record.retrieval) renderEvidence(view, record, d);
+      addQuickActions(view, record);
     },
     error(d) { throw new Error(d.error || "Unknown error"); },
   };
 
   try {
-    if (state.online) await streamAsk(question, mode, handlers);
-    else await playDemo(question, mode, handlers);
+    if (state.online) await streamAsk({ question, mode, history, tool: opts.tool }, handlers);
+    else if (opts.tool || TOOL_HINT.test(question)) {
+      throw new Error("Tables, summaries and reading links are made by the MCP tools in the engine. Start the engine (Engine settings) to use them.");
+    } else await playDemo(question, mode, handlers);
   } catch (err) {
     stopTimers(view);
     view.pipe.remove();
@@ -509,11 +632,11 @@ async function ask(question) {
   }
 }
 
-async function streamAsk(question, mode, handlers) {
+async function streamAsk(body, handlers) {
   const res = await fetch(state.api.replace(/\/$/, "") + "/api/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, mode }),
+    body: JSON.stringify(body),
   });
   if (!res.ok || !res.body) {
     let msg = `Engine error (${res.status})`;
@@ -585,8 +708,10 @@ function openConversation(c) {
     view.pipe.remove();
     if (m.error) { view.answer.innerHTML = `<div class="error">${esc(m.error)}</div>`; continue; }
     const ctx = { nSources: m.retrieval?.sources.length, nTriples: m.retrieval?.triples.length };
-    view.answer.innerHTML = renderMarkdown(m.answer, ctx);
+    view.answer.innerHTML = m.answer ? renderMarkdown(m.answer, ctx) : "";
     if (m.retrieval) renderEvidence(view, m, m.done);
+    if (m.tool) renderTool(view, m.tool);
+    addQuickActions(view, m);
   }
   renderHistory();
   closeSidebar();
