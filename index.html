@@ -3,63 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AlzhRAG · ask the Alzheimer's literature</title>
+  <title>AlzhRAG · Alzheimer's literature, cited</title>
   <meta name="description" content="AlzhRAG: ontology-guided retrieval-augmented answers from Alzheimer's disease research papers, with citations.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400;1,9..144,500&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="synapses" aria-hidden="true"></canvas>
 
-  <div class="app">
-    <aside class="sidebar" id="sidebar">
-      <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
-          <circle cx="20" cy="20" r="4.2" class="bm-core"/>
-          <circle cx="8" cy="11" r="2.4" class="bm-node"/><circle cx="32" cy="9" r="2" class="bm-node"/>
-          <circle cx="33" cy="29" r="2.6" class="bm-node"/><circle cx="9" cy="31" r="2" class="bm-node"/>
-          <path d="M20 20L8 11M20 20L32 9M20 20L33 29M20 20L9 31M8 11L32 9" class="bm-link"/>
-        </svg>
-        <div>
-          <div class="brand-name">Alzh<span>RAG</span></div>
-          <div class="brand-tag">a memory palace for AD research</div>
-        </div>
+  <!-- ============================== sign in ============================== -->
+  <section class="login" id="login" hidden>
+    <div class="login-grid">
+      <div class="login-about">
+        <div class="wordmark">Alzh<span>RAG</span></div>
+        <p class="login-lede">Questions about Alzheimer's disease, answered from the 2023 research literature, with every claim traced to its source.</p>
+        <dl class="facts-row">
+          <div><dt>69,521</dt><dd>passages from PMC papers</dd></div>
+          <div><dt>32,447</dt><dd>concepts in the knowledge graph</dd></div>
+          <div><dt>[S1]</dt><dd>a citation on every sentence</dd></div>
+        </dl>
+        <p class="login-small">A course project in ontology-guided retrieval-augmented generation.</p>
       </div>
 
-      <button class="new-chat" id="newChat"><span aria-hidden="true">+</span> New conversation</button>
+      <form class="login-card" id="loginForm" novalidate>
+        <h1>Sign in</h1>
+        <p class="muted">Use one of the demo accounts you were given.</p>
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="username" required>
+        <label for="password">Password</label>
+        <div class="pw-wrap">
+          <input id="password" type="password" autocomplete="current-password" required>
+          <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password">Show</button>
+        </div>
+        <p class="form-error" id="loginError" role="alert" hidden></p>
+        <button class="btn-primary" type="submit" id="loginBtn">Sign in</button>
+        <p class="login-note">Demo access only. This page has no server-side accounts; sign-in just keeps your conversation history separate on this device.</p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============================== app ============================== -->
+  <div class="app" id="app" hidden>
+    <aside class="sidebar" id="sidebar">
+      <div class="wordmark small">Alzh<span>RAG</span></div>
+
+      <button class="new-chat" id="newChat">New question</button>
 
       <div class="side-section">
-        <div class="side-label">Retrieval mode</div>
+        <div class="side-label">Retrieval</div>
         <div class="modes" id="modes" role="radiogroup" aria-label="Retrieval mode">
           <button role="radio" data-mode="hybrid_ic" aria-checked="true">
-            <span class="mode-title">Ontology hybrid</span>
-            <span class="mode-sub">text + knowledge graph</span>
+            <span class="mode-title">Text + knowledge graph</span>
+            <span class="mode-sub">default</span>
           </button>
           <button role="radio" data-mode="hybrid_ic+router" aria-checked="false">
-            <span class="mode-title">Hybrid + router</span>
-            <span class="mode-sub">adapts to question type</span>
+            <span class="mode-title">With question router</span>
+            <span class="mode-sub">leans on the graph for “types of” questions</span>
           </button>
           <button role="radio" data-mode="dense_only" aria-checked="false">
-            <span class="mode-title">Dense only</span>
-            <span class="mode-sub">text embeddings, no KG</span>
+            <span class="mode-title">Text only</span>
+            <span class="mode-sub">baseline, no graph</span>
           </button>
         </div>
       </div>
 
       <div class="side-section history-wrap">
-        <div class="side-label">Recent</div>
+        <div class="side-label">History</div>
         <ul class="history" id="history"></ul>
       </div>
 
-      <div class="engine" id="engine">
-        <div class="engine-row">
+      <div class="side-foot">
+        <div class="engine">
           <span class="dot" id="engineDot"></span>
           <span id="engineText">Checking engine…</span>
         </div>
         <button class="link-btn" id="settingsBtn">Engine settings</button>
+        <div class="user-card">
+          <span class="avatar-sq" id="userInitial">R</span>
+          <span class="user-meta"><span id="userName">Researcher</span><span id="userEmail" class="muted"></span></span>
+          <button class="link-btn" id="logoutBtn">Sign out</button>
+        </div>
       </div>
     </aside>
 
@@ -68,40 +93,27 @@
         <button class="icon-btn menu-btn" id="menuBtn" aria-label="Open menu">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
-        <div class="topbar-title" id="topbarTitle">New conversation</div>
-        <div class="mode-chip" id="modeChip">Ontology hybrid</div>
+        <div class="topbar-title" id="topbarTitle">New question</div>
+        <div class="mode-chip" id="modeChip">Text + knowledge graph</div>
       </header>
 
       <div class="banner" id="offlineBanner" hidden>
         <div>
-          <strong>The engine is offline.</strong>
-          AlzhRAG's models run on your own machine. Start it with
-          <code>python -m ontorag.server</code> and this page connects automatically.
-          Until then, the suggested questions below play recorded answers.
+          <strong>Engine offline.</strong>
+          The models run on your own computer: start them with
+          <code>python -m ontorag.server</code>. Until then, the example questions show recorded answers.
         </div>
         <button class="link-btn" id="bannerSettings">Settings</button>
       </div>
 
-      <section class="thread" id="thread" aria-live="polite">
-        <div class="hero" id="hero">
-          <div class="hero-orbit" aria-hidden="true">
-            <span></span><span></span><span></span>
-          </div>
-          <h1>Ask the <em>literature</em>.</h1>
-          <p class="hero-sub">AlzhRAG reads 69,521 passages from 2023 Alzheimer's papers, walks a knowledge
-            graph of 32,000 biomedical concepts, and answers with citations you can check.</p>
-          <div class="suggestions" id="suggestions"></div>
-        </div>
-      </section>
+      <section class="thread" id="thread" aria-live="polite"></section>
 
       <form class="composer" id="composer">
         <div class="composer-box">
-          <textarea id="input" rows="1" placeholder="Ask about genes, pathways, biomarkers, treatments…" maxlength="1000" aria-label="Your question"></textarea>
-          <button class="send" id="send" type="submit" aria-label="Send">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
-          </button>
+          <textarea id="input" rows="1" placeholder="Ask about a gene, pathway, biomarker or trial…" maxlength="1000" aria-label="Your question"></textarea>
+          <button class="send" id="send" type="submit">Ask</button>
         </div>
-        <div class="composer-foot">Research prototype. Answers come only from retrieved papers and an automatically built knowledge graph and can be wrong. Not medical advice.</div>
+        <div class="composer-foot">Answers are generated from retrieved papers and an automatically built knowledge graph and can be wrong. Not medical advice.</div>
       </form>
     </main>
   </div>
@@ -109,7 +121,7 @@
   <dialog id="settings">
     <form method="dialog" class="settings-card">
       <h2>Engine settings</h2>
-      <p>The website is static; answers come from the AlzhRAG engine running on your computer.</p>
+      <p>This website is static. Answers come from the AlzhRAG engine running on your computer.</p>
       <label for="apiUrl">Engine URL</label>
       <input id="apiUrl" type="url" placeholder="http://localhost:8000" spellcheck="false">
       <ol class="steps">
@@ -117,16 +129,17 @@
         <li>In the project folder run <code>.venv-medcpt-local/bin/python -m ontorag.server</code>.</li>
         <li>Wait for “AlzhRAG API on http://127.0.0.1:8000”.</li>
       </ol>
-      <p class="hint">Safari blocks a hosted page from calling localhost; use Chrome, Edge or Firefox, or open <code>http://localhost:8000</code> directly.</p>
+      <p class="hint">Safari blocks a hosted page from calling localhost. Use Chrome, Edge or Firefox, or open <code>http://localhost:8000</code> directly.</p>
       <div class="settings-actions">
-        <button value="cancel" class="ghost">Cancel</button>
-        <button value="save" id="saveSettings" class="primary">Save &amp; reconnect</button>
+        <button value="cancel" class="btn-ghost">Cancel</button>
+        <button value="save" class="btn-primary">Save and reconnect</button>
       </div>
     </form>
   </dialog>
 
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 
+  <script src="accounts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

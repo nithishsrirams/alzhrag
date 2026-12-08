@@ -4,9 +4,9 @@
 const DEFAULT_API = (location.protocol.startsWith("http") && ["localhost", "127.0.0.1"].includes(location.hostname))
   ? location.origin : "http://localhost:8000";
 const MODES = {
-  "hybrid_ic": "Ontology hybrid",
-  "hybrid_ic+router": "Hybrid + router",
-  "dense_only": "Dense only",
+  "hybrid_ic": "Text + knowledge graph",
+  "hybrid_ic+router": "With question router",
+  "dense_only": "Text only",
 };
 const SUGGESTIONS = [
   { kind: "Mechanism", q: "What is the role of RIPK1 in necroptosis in Alzheimer's disease?" },
@@ -14,7 +14,8 @@ const SUGGESTIONS = [
   { kind: "Treatment", q: "What did trials report about lecanemab and amyloid-related imaging abnormalities?" },
   { kind: "Genetics", q: "How does APOE4 affect microglial function?" },
 ];
-const STORE_KEY = "alzhrag.conversations.v1";
+const STORE_KEY = "alzhrag.conversations.v2";
+const SESSION_KEY = "alzhrag.session";
 const API_KEY = "alzhrag.api";
 const MODE_KEY = "alzhrag.mode";
 
@@ -23,7 +24,8 @@ const state = {
   mode: localStorage.getItem(MODE_KEY) || "hybrid_ic",
   online: false,
   busy: false,
-  conversations: loadConversations(),
+  user: null,
+  conversations: [],
   current: null,
   samples: null,
 };
@@ -38,13 +40,77 @@ const el = (tag, cls, html) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 /* ===================================================================== storage */
+const userKey = () => `${STORE_KEY}:${state.user?.email || "anon"}`;
 function loadConversations() {
-  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(userKey())) || []; } catch { return []; }
 }
 function saveConversations() {
   const keep = state.conversations.slice(0, 30);
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(keep)); }
-  catch { localStorage.setItem(STORE_KEY, JSON.stringify(keep.slice(0, 8))); }
+  try { localStorage.setItem(userKey(), JSON.stringify(keep)); }
+  catch { localStorage.setItem(userKey(), JSON.stringify(keep.slice(0, 8))); }
+}
+
+/* ===================================================================== sign in */
+async function sha256(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function accountFor(email) {
+  return (window.ALZHRAG_ACCOUNTS || []).find((a) => a.email === email);
+}
+async function signIn(email, password) {
+  email = email.trim().toLowerCase();
+  const acct = accountFor(email);
+  if (!acct) return null;
+  return (await sha256(`alzhrag:${email}:${password}`)) === acct.hash ? acct : null;
+}
+function showLogin() {
+  $("#app").hidden = true;
+  $("#login").hidden = false;
+  $("#password").value = "";
+  $("#loginError").hidden = true;
+  setTimeout(() => $("#email").focus(), 0);
+}
+function enterApp(acct) {
+  state.user = { email: acct.email, name: acct.name };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(state.user));
+  state.conversations = loadConversations();
+  state.current = null;
+  $("#userName").textContent = acct.name;
+  $("#userEmail").textContent = acct.email;
+  $("#userInitial").textContent = acct.name.replace(/^Dr\.?\s*/, "").charAt(0).toUpperCase();
+  $("#login").hidden = true;
+  $("#app").hidden = false;
+  newConversation();
+}
+function signOut() {
+  if (state.busy) return;
+  localStorage.removeItem(SESSION_KEY);
+  state.user = null;
+  state.conversations = [];
+  state.current = null;
+  showLogin();
+}
+function wireLogin() {
+  const form = $("#loginForm"), err = $("#loginError"), btn = $("#loginBtn");
+  $("#pwToggle").onclick = () => {
+    const pw = $("#password");
+    const show = pw.type === "password";
+    pw.type = show ? "text" : "password";
+    $("#pwToggle").textContent = show ? "Hide" : "Show";
+    $("#pwToggle").setAttribute("aria-label", show ? "Hide password" : "Show password");
+  };
+  [$("#email"), $("#password")].forEach((i) => i.addEventListener("input", () => { err.hidden = true; }));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("#email").value, pw = $("#password").value;
+    if (!email.trim() || !pw) { err.textContent = "Enter your email and password."; err.hidden = false; return; }
+    btn.disabled = true;
+    const acct = await signIn(email, pw);
+    btn.disabled = false;
+    if (!acct) { err.textContent = "That email and password don't match a demo account."; err.hidden = false; $("#password").select(); return; }
+    enterApp(acct);
+  });
 }
 
 /* ===================================================================== engine status */
@@ -112,18 +178,18 @@ function clearThread() {
 }
 function showHero() {
   clearThread();
-  const hero = el("div", "hero");
-  hero.id = "hero";
-  hero.innerHTML = `
-    <div class="hero-orbit" aria-hidden="true"><span></span><span></span><span></span></div>
-    <h1>Ask the <em>literature</em>.</h1>
-    <p class="hero-sub">AlzhRAG reads 69,521 passages from 2023 Alzheimer's papers, walks a knowledge
-      graph of 32,000 biomedical concepts, and answers with citations you can check.</p>
-    <div class="suggestions" id="suggestions"></div>`;
-  $("#thread").append(hero);
+  const w = el("div", "welcome");
+  const first = (state.user?.name || "").replace(/^Dr\.?\s*/, "");
+  w.innerHTML = `
+    <div class="kicker">${first ? `Welcome, ${esc(first)}` : "Welcome"}</div>
+    <h1>What would you like to know about Alzheimer's research?</h1>
+    <p>Answers are written only from passages in 2023 PubMed Central papers and facts from an Alzheimer's
+      knowledge graph. Every sentence is cited, so you can check it against the source.</p>
+    <div class="examples" id="suggestions"></div>`;
+  $("#thread").append(w);
   const box = $("#suggestions");
   for (const s of SUGGESTIONS) {
-    const b = el("button", "suggestion", `<span class="s-kind">${esc(s.kind)}</span><span class="s-q">${esc(s.q)}</span>`);
+    const b = el("button", "example", `<span class="ex-kind">${esc(s.kind)}</span><span class="ex-q">${esc(s.q)}</span><span class="ex-go" aria-hidden="true">→</span>`);
     b.type = "button";
     b.onclick = () => ask(s.q);
     box.append(b);
@@ -132,16 +198,14 @@ function showHero() {
 
 function addUserMessage(text) {
   const m = el("div", "msg user");
-  m.append(el("div", "bubble", esc(text)));
+  m.append(el("div", "q-label", "Question"), el("div", "q-text", esc(text)));
   $("#thread").append(m);
   scrollDown();
 }
 
-const AVATAR = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6" fill="#2a1a05"/><circle cx="5" cy="7" r="1.6" fill="#2a1a05"/><circle cx="19" cy="6" r="1.4" fill="#2a1a05"/><circle cx="18" cy="18" r="1.7" fill="#2a1a05"/><path d="M12 12L5 7M12 12L19 6M12 12L18 18" stroke="#2a1a05" stroke-width="1.2"/></svg>`;
 
 function addBotMessage(mode) {
   const m = el("div", "msg bot");
-  m.append(el("div", "avatar", AVATAR));
   const body = el("div", "bot-body");
   const steps = mode === "dense_only"
     ? ["Searching passages", "Reranking evidence", "Writing answer"]
@@ -228,13 +292,13 @@ function renderEvidence(view, data, done) {
     const kp = el("div", "tab-panel"); kp.dataset.pane = "kg";
     if (r.seeds?.length) {
       kp.append(el("div", "seeds", "Concepts found in your question: " + r.seeds.map((s) =>
-        `<span class="seed-pill">${esc(s.label)}<small>${s.method === "synonym" ? "exact" : "semantic"}</small></span>`).join("")));
+        `<span class="seed-pill">${esc(s.label)}<small>${s.method === "synonym" ? "exact match" : "similar"}</small></span>`).join("")));
     }
     const grid = el("div", "kg");
     const left = el("div");
     left.append(drawConstellation(r.graph));
     left.append(el("div", "kg-legend",
-      `<span><b style="background:var(--amber)"></b>from your question</span><span><b style="background:var(--lilac)"></b>reached by graph expansion</span><span>size = weight</span>`));
+      `<span><b style="background:var(--brick)"></b>in your question</span><span><b style="background:var(--sage)"></b>reached through the graph</span><span>size = weight</span>`));
     const facts = el("ul", "facts");
     r.triples.forEach((t) => {
       const li = el("li", "fact");
@@ -531,7 +595,7 @@ function openConversation(c) {
 function newConversation() {
   if (state.busy) return;
   state.current = null;
-  $("#topbarTitle").textContent = "New conversation";
+  $("#topbarTitle").textContent = "New question";
   showHero();
   renderHistory();
   closeSidebar();
@@ -554,8 +618,12 @@ function openSettings() {
 
 function init() {
   setMode(state.mode);
-  showHero();
-  renderHistory();
+  wireLogin();
+  $("#logoutBtn").onclick = signOut;
+  let session = null;
+  try { session = JSON.parse(localStorage.getItem(SESSION_KEY)); } catch {}
+  const acct = session && accountFor(session.email);
+  if (acct) enterApp(acct); else showLogin();
   checkHealth();
   setInterval(checkHealth, 15000);
 
@@ -586,53 +654,6 @@ function init() {
     input.value = ""; grow();
     ask(q);
   });
-  startSynapses();
-}
-
-/* ===================================================================== background */
-function startSynapses() {
-  const cv = $("#synapses");
-  const ctx = cv.getContext("2d");
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let pts = [], w = 0, h = 0;
-  const resize = () => {
-    w = cv.width = innerWidth * devicePixelRatio; h = cv.height = innerHeight * devicePixelRatio;
-    cv.style.width = innerWidth + "px"; cv.style.height = innerHeight + "px";
-    const n = Math.round((innerWidth * innerHeight) / 26000);
-    pts = Array.from({ length: n }, () => ({
-      x: Math.random() * w, y: Math.random() * h,
-      vx: (Math.random() - 0.5) * 0.18 * devicePixelRatio, vy: (Math.random() - 0.5) * 0.18 * devicePixelRatio,
-      amber: Math.random() < 0.18, r: (Math.random() * 1.4 + 0.6) * devicePixelRatio,
-    }));
-  };
-  resize();
-  addEventListener("resize", resize);
-  const link = 140 * devicePixelRatio;
-  const frame = () => {
-    ctx.clearRect(0, 0, w, h);
-    for (const p of pts) {
-      if (!reduce) { p.x += p.vx; p.y += p.vy; }
-      if (p.x < 0 || p.x > w) p.vx *= -1;
-      if (p.y < 0 || p.y > h) p.vy *= -1;
-    }
-    for (let i = 0; i < pts.length; i++) {
-      for (let j = i + 1; j < pts.length; j++) {
-        const a = pts[i], b = pts[j];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (d < link) {
-          ctx.strokeStyle = `rgba(185,166,255,${0.16 * (1 - d / link)})`;
-          ctx.lineWidth = devicePixelRatio * 0.7;
-          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-        }
-      }
-    }
-    for (const p of pts) {
-      ctx.fillStyle = p.amber ? "rgba(244,184,96,0.8)" : "rgba(185,166,255,0.55)";
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-    }
-    if (!reduce) requestAnimationFrame(frame);
-  };
-  frame();
 }
 
 init();
