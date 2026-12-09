@@ -98,10 +98,10 @@
       </header>
 
       <div class="banner" id="offlineBanner" hidden>
-        <div>
+        <div id="bannerText">
           <strong>Engine offline.</strong>
           The models run on your own computer: start them with
-          <code>python -m ontorag.server</code>. Until then, the example questions show recorded answers.
+          <code>python -m ontorag.server --tunnel</code> and open the link it prints. Until then, the example questions show recorded answers.
         </div>
         <button class="link-btn" id="bannerSettings">Settings</button>
       </div>
@@ -123,13 +123,15 @@
       <h2>Engine settings</h2>
       <p>This website is static. Answers come from the AlzhRAG engine running on your computer.</p>
       <label for="apiUrl">Engine URL</label>
-      <input id="apiUrl" type="url" placeholder="http://localhost:8000" spellcheck="false">
+      <input id="apiUrl" type="url" placeholder="https://… tunnel URL, or http://localhost:8000" spellcheck="false">
+      <label for="apiKey">Access key <span class="muted">(only for a tunnel URL)</span></label>
+      <input id="apiKey" type="password" autocomplete="off" placeholder="printed by the engine at start-up" spellcheck="false">
       <ol class="steps">
         <li>Open the Ollama app (model <code>qwen2.5:7b</code>).</li>
-        <li>In the project folder run <code>.venv-medcpt-local/bin/python -m ontorag.server</code>.</li>
-        <li>Wait for “AlzhRAG API on http://127.0.0.1:8000”.</li>
+        <li>In the project folder run <code>.venv-medcpt-local/bin/python -m ontorag.server --tunnel</code>.</li>
+        <li>Open the share link it prints, or paste its tunnel URL and key here.</li>
       </ol>
-      <p class="hint">Safari blocks a hosted page from calling localhost. Use Chrome, Edge or Firefox, or open <code>http://localhost:8000</code> directly.</p>
+      <p class="hint">Browsers block this https page from calling <code>localhost</code>, so use the tunnel. On the engine's own computer you can also open <code>http://localhost:8000</code> directly.</p>
       <div class="settings-actions">
         <button value="cancel" class="btn-ghost">Cancel</button>
         <button value="save" class="btn-primary">Save and reconnect</button>

@@ -1,8 +1,11 @@
 "use strict";
 
 /* ===================================================================== config */
-const DEFAULT_API = (location.protocol.startsWith("http") && ["localhost", "127.0.0.1"].includes(location.hostname))
-  ? location.origin : "http://localhost:8000";
+// When the engine itself serves this page (locally or through its tunnel), talk to that same origin.
+const SERVED_BY_ENGINE = location.protocol.startsWith("http") &&
+  (["localhost", "127.0.0.1"].includes(location.hostname) ||
+   /\.(trycloudflare\.com|lhr\.life|localhost\.run)$/.test(location.hostname));
+const DEFAULT_API = SERVED_BY_ENGINE ? location.origin : "http://localhost:8000";
 const MODES = {
   "hybrid_ic": "Text + knowledge graph",
   "hybrid_ic+router": "With question router",
@@ -18,9 +21,23 @@ const STORE_KEY = "alzhrag.conversations.v2";
 const SESSION_KEY = "alzhrag.session";
 const API_KEY = "alzhrag.api";
 const MODE_KEY = "alzhrag.mode";
+const ACCESS_KEY = "alzhrag.key";
+
+/* A share link looks like …/alzhrag/#engine=https://xyz.trycloudflare.com&key=SECRET.
+   It is a #fragment, so the key never reaches GitHub's servers; we store it and clear the address bar. */
+(function readShareLink() {
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const engine = hash.get("engine"), key = hash.get("key");
+  if (!engine && !key) return;
+  if (engine && /^https?:\/\//.test(engine)) localStorage.setItem(API_KEY, engine.replace(/\/$/, ""));
+  else if (key && SERVED_BY_ENGINE) localStorage.setItem(API_KEY, location.origin);
+  if (key) localStorage.setItem(ACCESS_KEY, key);
+  history.replaceState(null, "", location.pathname + location.search);
+})();
 
 const state = {
   api: localStorage.getItem(API_KEY) || DEFAULT_API,
+  key: localStorage.getItem(ACCESS_KEY) || "",
   mode: localStorage.getItem(MODE_KEY) || "hybrid_ic",
   online: false,
   busy: false,
@@ -114,19 +131,35 @@ function wireLogin() {
 }
 
 /* ===================================================================== engine status */
+function authHeaders(extra = {}) {
+  return state.key ? { ...extra, "X-AlzhRAG-Key": state.key } : extra;
+}
+
 async function checkHealth() {
   const dot = $("#engineDot"), text = $("#engineText");
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3500);
-    const res = await fetch(state.api.replace(/\/$/, "") + "/api/health", { signal: ctrl.signal });
+    const res = await fetch(state.api.replace(/\/$/, "") + "/api/health", { signal: ctrl.signal, headers: authHeaders() });
     clearTimeout(timer);
     const h = await res.json();
+    if (h.authorized === false) {
+      state.online = false;
+      dot.className = "dot warn";
+      text.textContent = state.key ? "Engine found · access key rejected" : "Engine found · access key needed";
+      if (!state.bannerDefault) state.bannerDefault = $("#bannerText").innerHTML;
+      $("#bannerText").innerHTML = state.key
+        ? "<strong>Access key rejected.</strong> The engine restarted with a new key, or it was mistyped. Open the latest share link, or paste the key under Settings."
+        : "<strong>Access key needed.</strong> This engine is reachable but private. Open the full share link printed by the engine, or paste its key under Settings.";
+      $("#offlineBanner").hidden = false;
+      return;
+    }
     state.online = true;
     dot.className = "dot " + (h.ollama ? "ok" : "warn");
     text.textContent = h.ollama ? `Engine online · ${h.model}` : "Engine online · Ollama not running";
   } catch {
     state.online = false;
+    if (state.bannerDefault) $("#bannerText").innerHTML = state.bannerDefault;
     dot.className = "dot off";
     text.textContent = "Engine offline · demo answers";
   }
@@ -635,7 +668,7 @@ async function ask(question, opts = {}) {
 async function streamAsk(body, handlers) {
   const res = await fetch(state.api.replace(/\/$/, "") + "/api/ask", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   if (!res.ok || !res.body) {
@@ -738,6 +771,7 @@ function closeSidebar() { $("#sidebar").classList.remove("open"); }
 
 function openSettings() {
   $("#apiUrl").value = state.api;
+  $("#apiKey").value = state.key;
   $("#settings").showModal();
 }
 
@@ -762,6 +796,8 @@ function init() {
       const v = $("#apiUrl").value.trim() || DEFAULT_API;
       state.api = v.replace(/\/$/, "");
       localStorage.setItem(API_KEY, state.api);
+      state.key = $("#apiKey").value.trim();
+      if (state.key) localStorage.setItem(ACCESS_KEY, state.key); else localStorage.removeItem(ACCESS_KEY);
       checkHealth();
     }
   });

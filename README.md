@@ -19,12 +19,34 @@ This site is static (GitHub Pages). The models run on your own computer:
 ```bash
 # in the project folder that contains ontorag/ and the indexes
 ollama serve            # or open the Ollama app; model: qwen2.5:7b
-.venv-medcpt-local/bin/python -m ontorag.server        # http://localhost:8000
+brew install cloudflared                                         # once
+.venv-medcpt-local/bin/python -m ontorag.server --tunnel
 ```
 
-Open the page; it connects to `http://localhost:8000` automatically (change it under
-*Engine settings*). Use Chrome, Edge or Firefox — Safari blocks a hosted page from calling
-localhost — or simply open `http://localhost:8000`, which serves this same interface.
+Modern browsers block an https page such as GitHub Pages from calling `http://localhost`,
+so `--tunnel` opens a free public tunnel to the engine and prints two links. It tries a
+Cloudflare quick tunnel first and falls back to [localhost.run](https://localhost.run), which
+needs only `ssh`. Pick one with `--tunnel cloudflare` or `--tunnel localhost.run`.
+
+- `https://nithishsrirams.github.io/alzhrag/#engine=<tunnel>&key=<key>`, the hosted site
+  connected to your engine;
+- `<tunnel>/#key=<key>`, the engine's own copy of the site.
+
+The site saves the engine address and key in the browser and removes them from the address
+bar. The key lives after `#`, so it is never sent to GitHub. Requests that arrive through the
+tunnel must carry that key (header `X-AlzhRAG-Key`), so only people you give the link to can
+use your engine. Requests from your own computer need no key. The key is stored in
+`alzhrag.key` in the project folder; delete that file to make a new one. You can also paste
+the tunnel URL and key under *Engine settings*.
+
+The tunnel URL changes every time the engine starts (and localhost.run's free addresses also
+rotate now and then), so share the new link after each start. If Cloudflare answers `429`,
+its free quick tunnels are rate-limited for your network and `--tunnel` moves on to
+localhost.run. localhost.run's free tier is throttled, so prefer the GitHub Pages link: the
+page loads from GitHub and only the questions travel through the tunnel.
+
+On the engine's own computer you can skip the tunnel and open `http://localhost:8000`, which
+serves this same interface.
 
 Without a running engine the four suggested questions play recorded answers
 (`samples.json`).
