@@ -272,3 +272,28 @@ textarea:focus-visible { outline: none; }
 .quick button { background: none; border: 1px solid var(--rule-2); border-radius: 3px; padding: 4px 11px; font-size: 12.5px; color: var(--ink-2); }
 .quick button:hover { border-color: var(--ink); color: var(--ink); }
 .quick button::before { content: "→ "; color: var(--brick); }
+
+/* orchestrator: confidence, history, web search */
+.verdict { display: flex; gap: 14px; align-items: flex-start; margin: 14px 0 16px; padding: 10px 14px; border: 1px solid var(--rule); border-left: 3px solid var(--sage); background: var(--card); border-radius: 0 4px 4px 0; }
+.verdict.low { border-left-color: var(--brick); background: #fdf8f4; }
+.v-meter { position: relative; flex: 0 0 92px; height: 6px; margin-top: 8px; background: var(--paper-2); border-radius: 3px; }
+.v-meter span { position: absolute; inset: 0 auto 0 0; background: var(--sage); border-radius: 3px; }
+.verdict.low .v-meter span { background: var(--brick); }
+.v-meter i { position: absolute; top: -4px; width: 1.5px; height: 14px; background: var(--ink); }
+.v-text { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.45; }
+.v-text strong { font-weight: 600; }
+.verdict.high .v-text strong { color: var(--sage); }
+.verdict.low .v-text strong { color: var(--brick); }
+.v-text span { color: var(--ink-2); }
+.v-text small { color: var(--ink-3); font-size: 12px; }
+.cached-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; padding: 7px 12px; background: var(--paper-2); border-radius: 4px; font-size: 13px; color: var(--ink-2); }
+.cached-note strong { color: var(--ink); font-weight: 600; }
+.cached-note button { background: none; border: 1px solid var(--rule-2); border-radius: 3px; padding: 2px 10px; font-size: 12.5px; }
+.cached-note button:hover { border-color: var(--ink); }
+.web-card { border-left-color: var(--brick); }
+.link-list.papers a { color: var(--link); font-weight: 500; }
+.p-meta { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+.p-meta .oa { color: var(--sage); border: 1px solid #b7cbbb; border-radius: 3px; padding: 0 5px; margin-left: 4px; font-size: 11.5px; }
+.web-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; font-size: 12.5px; }
+.web-links .pill { font-size: 12px; padding: 1px 8px; border: 1px solid var(--rule-2); border-radius: 3px; text-decoration: none; color: var(--link); }
+.web-links .pill:hover { border-color: var(--link); }

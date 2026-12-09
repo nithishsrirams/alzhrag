@@ -561,6 +561,67 @@ function renderTool(view, d) {
   scrollDown();
 }
 
+/* ===================================================================== orchestrator: confidence, history, web */
+function timeAgo(sec) {
+  const d = Math.max(0, Date.now() / 1000 - sec);
+  if (d < 90) return "just now";
+  if (d < 5400) return `${Math.round(d / 60)} min ago`;
+  if (d < 129600) return `${Math.round(d / 3600)} h ago`;
+  return `${Math.round(d / 86400)} days ago`;
+}
+
+function renderConfidence(view, c) {
+  view.body.querySelector(".verdict")?.remove();
+  if (!c) return;
+  const pct = Math.round(c.confidence * 100);
+  const low = c.level === "low";
+  const v = el("div", "verdict " + (low ? "low" : "high"));
+  const label = c.refusal ? "Not in the 2023 corpus" : low ? "Low confidence" : "High confidence";
+  v.innerHTML = `
+    <div class="v-meter" role="img" aria-label="Confidence ${pct}%"><span style="width:${Math.max(pct, 2)}%"></span><i style="left:${Math.round(c.threshold * 100)}%"></i></div>
+    <div class="v-text"><strong>${label} · ${(c.confidence).toFixed(2)}</strong>
+      <span>${esc(c.reason || "")}${low ? " Related papers from a live literature search are below." : ""}</span>
+      <small>Threshold ${c.threshold}. Score = calibrated chance the answer is correct, from an answer check by the model and the strength of the cited evidence.</small></div>`;
+  view.answer.after(v);
+}
+
+function renderCached(view, d, record) {
+  view.body.querySelector(".cached-note")?.remove();
+  if (!d) return;
+  const same = d.question.trim().toLowerCase() === record.question.trim().toLowerCase();
+  const n = el("div", "cached-note");
+  n.innerHTML = `<span><strong>From history</strong> · ${same ? "asked before" : `matches “${esc(d.question)}”`} (similarity ${d.similarity.toFixed(2)}, ${timeAgo(d.asked_at)}). Reused instead of searching again.</span>`;
+  const b = el("button", "", "Ask fresh"); b.type = "button";
+  b.onclick = () => ask(record.question, { fresh: true });
+  n.append(b);
+  view.answer.before(n);
+}
+
+function renderWeb(view, d) {
+  view.body.querySelector(".web-card")?.remove();
+  if (!d) return;
+  const res = d.result || {};
+  const card = el("div", "tool-card web-card");
+  card.append(el("div", "tool-head", `<span class="tool-tag">Web search<small>MCP tool · ${esc(res.source || "PubMed")}${res.hits ? ` · ${res.hits.toLocaleString()} matches` : ""}</small></span>`));
+  if (res.papers?.length) {
+    const ul = el("ul", "link-list papers");
+    res.papers.forEach((p) => {
+      const meta = [p.authors, p.journal, p.year].filter(Boolean).map(esc).join(" · ");
+      ul.append(el("li", "", `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
+        <div class="p-meta">${meta}${p.open_access ? ' <span class="oa">open access</span>' : ""}</div>`));
+    });
+    card.append(ul);
+  } else {
+    card.append(el("p", "tool-empty", esc(res.error ? "The live search could not be reached. Use the search links below." : "No papers matched. Try the search links below.")));
+  }
+  const links = el("div", "web-links");
+  (res.searches || []).forEach((s) => links.append(el("a", "pill", esc(s.label) + " ↗")));
+  [...links.children].forEach((a, i) => { a.href = res.searches[i].url; a.target = "_blank"; a.rel = "noopener"; });
+  links.prepend(el("span", "muted", "Search for yourself:"));
+  card.append(links);
+  (view.body.querySelector(".verdict") || view.answer).after(card);
+}
+
 function addQuickActions(view, record) {
   view.body.querySelector(".quick")?.remove();
   if (!record.answer || record.done?.tool_only) return;
@@ -611,6 +672,13 @@ async function ask(question, opts = {}) {
   };
   const handlers = {
     stage(d) {
+      if (d.stage === "checking" || d.stage === "web") {
+        stopTimers(view);
+        view.steps.forEach((s) => (s.className = "step done"));
+        const st = el("span", "step active", `<i></i>${d.stage === "checking" ? "Checking the answer" : "Searching PubMed"}`);
+        view.pipe.append(st); view.steps.push(st);
+        return;
+      }
       if (d.stage !== "tool") return;
       stopTimers(view);
       if (!record.retrieval) { view.pipe.innerHTML = ""; view.steps = []; }
@@ -622,6 +690,14 @@ async function ask(question, opts = {}) {
       record.tool = d;
       renderTool(view, d);
     },
+    confidence(d) { record.confidence = d; renderConfidence(view, d); },
+    cached(d) {
+      record.cached = d;
+      stopTimers(view);
+      view.steps.forEach((s) => (s.className = "step done"));
+      renderCached(view, d, record);
+    },
+    web(d) { record.web = d; renderWeb(view, d); },
     retrieval(d) {
       record.retrieval = d;
       stopTimers(view);
@@ -646,7 +722,7 @@ async function ask(question, opts = {}) {
   };
 
   try {
-    if (state.online) await streamAsk({ question, mode, history, tool: opts.tool }, handlers);
+    if (state.online) await streamAsk({ question, mode, history, tool: opts.tool, fresh: !!opts.fresh }, handlers);
     else if (opts.tool || TOOL_HINT.test(question)) {
       throw new Error("Tables, summaries and reading links are made by the MCP tools in the engine. Start the engine (Engine settings) to use them.");
     } else await playDemo(question, mode, handlers);
@@ -744,6 +820,9 @@ function openConversation(c) {
     view.answer.innerHTML = m.answer ? renderMarkdown(m.answer, ctx) : "";
     if (m.retrieval) renderEvidence(view, m, m.done);
     if (m.tool) renderTool(view, m.tool);
+    if (m.cached) renderCached(view, m.cached, m);
+    if (m.confidence) renderConfidence(view, m.confidence);
+    if (m.web) renderWeb(view, m.web);
     addQuickActions(view, m);
   }
   renderHistory();

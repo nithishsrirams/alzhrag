@@ -62,6 +62,46 @@ Without a running engine the four suggested questions play recorded answers
 Research prototype: answers are generated only from retrieved passages and an automatically
 built knowledge graph and can be wrong. Not medical advice.
 
+## Confidence, web search and answer history (orchestrator)
+
+Every answer goes through three extra steps in the engine:
+
+1. **History.** Before retrieving, the engine checks whether the same question was answered
+   before (in the same mode). It reuses the earlier answer only when the MedCPT query
+   embeddings have a cosine of at least 0.93 **and** the two questions name the same
+   ontology concepts, numbers, direction words (increase/decrease, not, mice/human, …) and
+   name-like tokens. Only answers that scored at least 0.7 are stored. A reused answer is
+   labelled *From history* with the question it matched, and *Ask fresh* runs the full
+   pipeline again.
+2. **Confidence.** After the answer is written, one extra model call (about 1 s) asks
+   whether an expert would agree that the answer gets the key facts right, and reads the
+   log-odds of "yes". A logistic regression combines that with the reranker score of the
+   cited passages to give a calibrated chance that the answer is correct. A refusal scores 0.
+3. **Web search.** When confidence is below **0.7**, the `web_search` MCP tool searches
+   PubMed (Europe PMC as a fallback) and shows the top papers plus search links for PubMed,
+   Europe PMC, Google Scholar and the web.
+
+How well it works, measured on the 141-question evaluation set:
+
+| Check | Result |
+|---|---|
+| Confidence model, cross-validated (737 graded answers, 7 runs) | AUC 0.74, calibration error 0.05 |
+| Answers shown without a warning (hybrid_ic, threshold 0.7) | 90% correct, vs 76% for all answers |
+| Wrong answers flagged | 71% |
+| Questions flagged | 31% (mostly questions the 2023 corpus cannot answer) |
+| History: paraphrases reused (120 generated) | 30%; exact and near-exact repeats always |
+| History: near-misses wrongly reused (120, e.g. RIPK1 vs RIPK3) | 0 |
+| History: different evaluation questions confused (9,870 pairs) | 0 |
+| Time for a reused answer | about 0.3 s instead of 5–20 s |
+
+Limits: the 7B model is a weak judge of its own answers. On its own, its check reaches an AUC
+of 0.63, and the cheap signals alone (reranker scores, citation coverage, hedging words)
+reach 0.56. Treat the score as a warning light, not a guarantee. Its labels also come from
+the same model's grading of the evaluation set. Embedding similarity alone would be unsafe
+for reuse: at a cosine of 0.93 it matched 28% of the near-misses, so the concept, number and
+name checks matter more than the threshold. Reproduce the numbers with
+`python -m ontorag.confidence fit` and `python -m ontorag.history_cache evaluate`.
+
 ## Tables, summaries and reading links (MCP tools)
 
 After an answer, type a request such as *"make a table of this"*, *"summarize in plain
@@ -74,6 +114,7 @@ it starts automatically:
 | `create_table` | builds a table from the answer and its cited passages; every row links to its source article; copy as Markdown or download CSV |
 | `summarize` | key points, brief, plain-language or mini-abstract summary, keeping citations |
 | `generate_links` | PubMed Central / Europe PMC links for the cited articles, plus MeSH, NCBI Gene, UniProt, OMIM, ClinicalTrials.gov and PubMed links for the concepts. Built from identifiers only, never invented by a model |
+| `web_search` | Live PubMed search (Europe PMC as a fallback) for a question the local corpus could not answer confidently: top papers with links, plus search links. Called automatically when confidence is below 0.7 |
 
 The tools use the earlier answer by default; say "all" or "so far" to use the whole
 conversation. A request that names a new topic ("make a table of lecanemab trial results")
